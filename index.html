@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>手書き署名アプリ</title>
+  <title>sign.app</title>
   <style>
     :root {
       --bg: #f4f6f9;
@@ -11,16 +11,22 @@
       --text: #1f2937;
       --muted: #6b7280;
       --primary: #2563eb;
-      --danger: #dc2626;
       --border: #d1d5db;
     }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body {
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
       margin: 0;
       padding: 16px;
       font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
       background: var(--bg);
       color: var(--text);
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      overscroll-behavior-y: none;
     }
     .wrap {
       max-width: 720px;
@@ -51,6 +57,9 @@
       border: 1px solid var(--border);
       border-radius: 8px;
       font-size: 1rem;
+      -webkit-user-select: text;
+      user-select: text;
+      -webkit-touch-callout: default;
     }
     .pad-box {
       position: relative;
@@ -59,12 +68,19 @@
       background: #fff;
       overflow: hidden;
       touch-action: none;
+      overscroll-behavior: contain;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
     }
     canvas {
       display: block;
       width: 100%;
       height: 280px;
       touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
     }
     .watermark {
       position: absolute;
@@ -88,6 +104,10 @@
       font-size: 1rem;
       font-weight: 600;
       cursor: pointer;
+      touch-action: manipulation;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
     }
     .btn-clear { background: #e5e7eb; color: #111827; }
     .btn-send { background: var(--primary); color: #fff; }
@@ -98,12 +118,14 @@
       color: var(--muted);
       min-height: 1.4em;
       white-space: pre-wrap;
+      -webkit-user-select: text;
+      user-select: text;
     }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>手書き署名</h1>
+    <h1>sign.app</h1>
     <div class="meta" id="liveTimestamp">タイムスタンプ読込中...</div>
 
     <div class="row">
@@ -111,7 +133,7 @@
       <input id="mailTo" type="email" placeholder="宛先メール（任意・フォールバック用）" />
     </div>
 
-    <div class="pad-box">
+    <div class="pad-box" id="padBox">
       <canvas id="pad"></canvas>
       <div class="watermark">枠内に指またはペンで署名してください</div>
     </div>
@@ -127,16 +149,27 @@
 
   <script>
     const canvas = document.getElementById("pad");
+    const padBox = document.getElementById("padBox");
     const ctx = canvas.getContext("2d");
     const liveTsEl = document.getElementById("liveTimestamp");
     const statusEl = document.getElementById("status");
     const signerNameEl = document.getElementById("signerName");
     const mailToEl = document.getElementById("mailTo");
 
+    // iOSの長押し選択・コンテキストメニュー抑止（入力欄は除外）
+    document.addEventListener("contextmenu", (e) => {
+      if (!e.target.closest("input, textarea")) e.preventDefault();
+    });
+    document.addEventListener("selectstart", (e) => {
+      if (!e.target.closest("input, textarea, .status")) e.preventDefault();
+    });
+
     let drawing = false;
     let hasStroke = false;
     let lastPt = null;
-    let strokes = []; // { points: [{x, y, t}], dpr }
+    let strokes = [];
+    let viewW = 600;
+    let viewH = 280;
 
     function formatTimestamp(date = new Date()) {
       const pad = (n) => String(n).padStart(2, "0");
@@ -154,26 +187,11 @@
     updateClock();
     setInterval(updateClock, 1000);
 
-    function resizeCanvas() {
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const prevStrokes = strokes;
-      const prevWidth = canvas.clientWidth || rect.width || 600;
-      const prevHeight = canvas.clientHeight || 280;
-
-      canvas.width = Math.round(rect.width * dpr);
-      canvas.height = Math.round(rect.height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      redraw(prevStrokes, prevWidth, prevHeight, rect.width, rect.height);
-    }
-
-    function redraw(list = strokes, oldW = canvas.clientWidth, oldH = canvas.clientHeight, newW = canvas.clientWidth, newH = canvas.clientHeight) {
+    function redraw(list = strokes, oldW = viewW, oldH = viewH, newW = viewW, newH = viewH) {
       ctx.clearRect(0, 0, newW, newH);
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, newW, newH);
 
-      // 署名ガイド線
       ctx.save();
       ctx.strokeStyle = "#e5e7eb";
       ctx.lineWidth = 1;
@@ -201,6 +219,23 @@
         }
         ctx.stroke();
       }
+    }
+
+    function resizeCanvas() {
+      const rect = canvas.getBoundingClientRect();
+      const newW = Math.max(200, rect.width || 600);
+      const newH = Math.max(160, rect.height || 280);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const oldW = viewW;
+      const oldH = viewH;
+
+      canvas.width = Math.round(newW * dpr);
+      canvas.height = Math.round(newH * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      viewW = newW;
+      viewH = newH;
+      redraw(strokes, oldW, oldH, newW, newH);
     }
 
     function getPoint(e) {
@@ -251,6 +286,7 @@
 
     canvas.addEventListener("pointerup", endStroke);
     canvas.addEventListener("pointercancel", endStroke);
+    padBox.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
 
     document.getElementById("clearBtn").addEventListener("click", () => {
       strokes = [];
@@ -267,16 +303,13 @@
       out.height = h;
       const octx = out.getContext("2d");
 
-      // 白背景
       octx.fillStyle = "#ffffff";
       octx.fillRect(0, 0, w, h);
 
-      // 外枠
       octx.strokeStyle = "#cbd5e1";
       octx.lineWidth = 3;
       octx.strokeRect(24, 24, w - 48, h - 48);
 
-      // ヘッダ
       const signer = signerNameEl.value.trim() || "未入力";
       octx.fillStyle = "#0f172a";
       octx.font = "bold 28px sans-serif";
@@ -286,7 +319,6 @@
       octx.font = "22px sans-serif";
       octx.fillText(`氏名・所属: ${signer}`, 52, 118);
 
-      // 署名本体を中央エリアへスケーリング描画
       const padX = 60;
       const padTop = 150;
       const padBottom = 110;
@@ -303,7 +335,6 @@
 
       octx.drawImage(canvas, offsetX, offsetY, targetW, targetH);
 
-      // 下線＆タイムスタンプ焼き込み
       octx.strokeStyle = "#94a3b8";
       octx.lineWidth = 2;
       octx.beginPath();
@@ -363,11 +394,7 @@
 
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         try {
-          await navigator.share({
-            title: subject,
-            text: body,
-            files: [file]
-          });
+          await navigator.share({ title: subject, text: body, files: [file] });
           statusEl.textContent = `共有シートを開きました。\nタイムスタンプ: ${ts}`;
           return;
         } catch (err) {
@@ -378,14 +405,11 @@
         }
       }
 
-      // フォールバック：PNG保存 + メーラー起動（mailtoは添付不可のため案内表示）
       downloadBlob(blob, fname);
       const to = encodeURIComponent(mailToEl.value.trim());
-      const mailto = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-      window.location.href = mailto;
+      window.location.href = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       statusEl.textContent =
-        `この環境は直接ファイル共有に非対応のため、PNGを保存してメーラーを起動しました。\n` +
-        `保存された ${fname} をメールに添付してください。\nタイムスタンプ: ${ts}`;
+        `直接共有に非対応のためPNGを保存しました。${fname} を添付してください。\nタイムスタンプ: ${ts}`;
     });
 
     window.addEventListener("resize", resizeCanvas);
